@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1f2933">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Partes · Universal</title>
+<style>
+  :root{--pizarra:#1f2933;--pizarra2:#323f4b;--rojo:#d64545;--verde:#2f9e44;--ambar:#f0a202;--fondo:#f4f5f7;--txt:#1f2933;--gris:#7b8794}
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fondo);color:var(--txt);display:flex;flex-direction:column;user-select:none}
+  header{background:var(--pizarra);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 20px 14px;display:flex;justify-content:space-between;align-items:center}
+  header b{font-size:15px;letter-spacing:.08em}
+  header span{font-size:13px;opacity:.7}
+  main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;padding:16px 20px calc(16px + env(safe-area-inset-bottom));text-align:center}
+  .hola{font-size:30px;font-weight:800}
+  .maq{margin-top:10px;background:#fff;border:2px solid var(--pizarra);border-radius:14px;padding:10px 16px;font-size:18px;font-weight:700;display:none}
+  .maq small{display:block;font-size:13px;font-weight:500;color:var(--gris)}
+  #btn{width:min(68vw,320px);height:min(68vw,320px);border-radius:50%;border:none;background:var(--pizarra);color:#fff;
+       display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-size:22px;font-weight:800;
+       box-shadow:0 12px 30px rgba(31,41,51,.35);transition:transform .1s,background .2s}
+  #btn:active{transform:scale(.96)}
+  #btn svg{width:34%;height:34%}
+  #btn.grabando{background:var(--rojo);animation:pulso 1.4s infinite}
+  #btn.ok{background:var(--verde)}
+  #btn.enviando{background:var(--pizarra2)}
+  @keyframes pulso{0%{box-shadow:0 0 0 0 rgba(214,69,69,.6)}70%{box-shadow:0 0 0 34px rgba(214,69,69,0)}100%{box-shadow:0 0 0 0 rgba(214,69,69,0)}}
+  #tiempo{font-size:40px;font-variant-numeric:tabular-nums}
+  .ayuda{font-size:17px;color:var(--gris);line-height:1.4;max-width:340px}
+  .ayuda b{color:var(--txt)}
+  #descartar{display:none;background:none;border:2px solid var(--gris);color:var(--gris);border-radius:12px;padding:10px 22px;font-size:16px;font-weight:700}
+  #btn.fotos{background:#1f6feb}
+  #enviarYa{display:none;width:min(80vw,340px);background:var(--verde);color:#fff;border:none;border-radius:14px;padding:18px;font-size:20px;font-weight:800}
+  #miniaturas{display:none;gap:8px;flex-wrap:wrap;justify-content:center}
+  #miniaturas img{width:64px;height:64px;object-fit:cover;border-radius:10px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.2)}
+  .estado{font-size:16px;color:var(--gris)}
+  .estado .cola{color:var(--ambar);font-weight:700;display:block;margin-top:4px}
+  .aviso{background:#fff;border-radius:16px;padding:24px;font-size:19px;line-height:1.5;box-shadow:0 4px 14px rgba(0,0,0,.08)}
+</style>
+</head>
+<body>
+<header><b>PIZARRAS UNIVERSAL</b><span>Partes de trabajo</span></header>
+<main id="app">
+  <div>
+    <div class="hola" id="hola">Hola</div>
+    <div class="maq" id="maq"></div>
+  </div>
+
+  <button id="btn" aria-label="Grabar parte">
+    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v7a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg>
+    <span id="btnTxt">PULSA Y HABLA</span>
+    <span id="tiempo" style="display:none">0:00</span>
+  </button>
+
+  <button id="descartar">✕ Descartar</button>
+  <div id="miniaturas"></div>
+  <button id="enviarYa">ENVIAR YA</button>
+  <input type="file" id="camara" accept="image/*" capture="environment" hidden>
+
+  <p class="ayuda" id="ayuda">Di <b>qué máquina</b>, <b>qué hiciste</b>, <b>cuánto tardaste</b> y el <b>material</b> que usaste o pediste.</p>
+
+  <p class="estado" id="estado"></p>
+</main>
+
+<script src="config.js"></script>
+<script>
+// Habla con el script de Apps Script (implementación "Operarios", la URL que termina en /exec)
+async function api(datos){
+  const r = await fetch(CONFIG.API_URL, { method: "POST", body: JSON.stringify(datos) }); // text/plain: sin preflight CORS
+  return r.json();
+}
+const $ = (id) => document.getElementById(id);
+const MAX_SEG = 5 * 60;
+
+// ---------- token del operario y máquina por QR ----------
+const q = new URLSearchParams(location.search);
+if (q.get("t")) localStorage.setItem("token", q.get("t"));
+const TOKEN = localStorage.getItem("token");
+let maquinaQR = q.get("m");
+if (q.get("t") || q.get("m")) history.replaceState(null, "", location.pathname);
+
+if (!TOKEN) {
+  $("app").innerHTML = '<div class="aviso">📵<br><b>Este móvil todavía no está configurado.</b><br>Pídele el enlace a Siro.</div>';
+  throw new Error("sin token");
+}
+
+(async () => {
+  try {
+    const j = await api({ accion: "info", token: TOKEN, m: maquinaQR || "" });
+    if (j.error) { $("app").innerHTML = '<div class="aviso">⚠️<br><b>Enlace no válido.</b><br>Pídele a Siro uno nuevo.</div>'; return; }
+    localStorage.setItem("nombre", j.nombre);
+    pintarNombre();
+    if (j.maquina) mostrarMaquina(j.maquina);
+  } catch { pintarNombre(); if (maquinaQR) mostrarMaquina({ codigo: maquinaQR, nombre: maquinaQR }); }
+})();
+function pintarNombre(){ const n = localStorage.getItem("nombre"); $("hola").textContent = n ? `Hola, ${n}` : "Hola"; }
+function mostrarMaquina(m){ $("maq").style.display = "block"; $("maq").innerHTML = `🔧 ${m.nombre}<small>${m.codigo}${m.ubicacion ? " · " + m.ubicacion : ""}</small>`; }
+
+// ---------- cola offline (IndexedDB) ----------
+const idb = new Promise((ok, ko) => {
+  const r = indexedDB.open("partes", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("cola", { keyPath: "client_id" });
+  r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+});
+async function tx(mode, fn){ const d = await idb; return new Promise((ok, ko) => { const t = d.transaction("cola", mode); const s = t.objectStore("cola"); const r = fn(s); t.oncomplete = () => ok(r && r.result); t.onerror = () => ko(t.error); }); }
+const colaAdd = (it) => tx("readwrite", (s) => s.put(it));
+const colaDel = (id) => tx("readwrite", (s) => s.delete(id));
+const colaAll = () => tx("readonly", (s) => s.getAll());
+
+let enviandoCola = false;
+async function enviarCola(){
+  if (enviandoCola) return; enviandoCola = true;
+  try {
+    for (const it of await colaAll()) {
+      if (it.esperando_fotos && borrador?.client_id === it.client_id) continue; // aún haciendo fotos
+      try {
+        const r = await api({
+          accion: "subir", token: TOKEN, client_id: it.client_id, grabado_en: it.grabado_en, duracion: it.duracion,
+          maquina_qr: it.maquina_qr || "", audio: await b64(it.blob), fotos: await Promise.all((it.fotos || []).map(b64)),
+        });
+        if (r.ok) { await colaDel(it.client_id); sumarHoy(); }
+        else if (/no válido/i.test(r.error || "")) { await colaDel(it.client_id); alert("Enlace no válido: pide a Siro un enlace nuevo."); }
+        else break; // error del servidor: se reintenta luego
+      } catch { break; } // sin cobertura: se reintenta luego
+    }
+  } finally { enviandoCola = false; pintarEstado(); }
+}
+const b64 = (blob) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = ko; r.readAsDataURL(blob); });
+function sumarHoy(){ const k = "hoy_" + new Date().toDateString(); localStorage.setItem(k, (+localStorage.getItem(k) || 0) + 1); }
+async function pintarEstado(){
+  const hoy = +localStorage.getItem("hoy_" + new Date().toDateString()) || 0;
+  const cola = (await colaAll()).length;
+  $("estado").innerHTML = (hoy ? `✅ Hoy has enviado ${hoy} parte${hoy > 1 ? "s" : ""}` : "") +
+    (cola ? `<span class="cola">⏳ ${cola} parte${cola > 1 ? "s" : ""} guardado${cola > 1 ? "s" : ""} — se enviará${cola > 1 ? "n" : ""} al tener cobertura</span>` : "");
+}
+addEventListener("online", enviarCola);
+setInterval(async () => { if ((await colaAll()).length) enviarCola(); }, 30000);
+enviarCola();
+
+// ---------- grabación WAV 16 kHz mono ----------
+let ctx, stream, nodo, fuente, trozos = [], inicio = 0, reloj, wakeLock;
+let estado = "listo";
+
+async function empezar(){
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch { alert("Hay que permitir el micrófono para grabar el parte."); return; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  fuente = ctx.createMediaStreamSource(stream);
+  nodo = ctx.createScriptProcessor(4096, 1, 1);
+  trozos = [];
+  nodo.onaudioprocess = (e) => trozos.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  fuente.connect(nodo); nodo.connect(ctx.destination);
+  inicio = Date.now();
+  try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+  navigator.vibrate?.(80);
+  estado = "grabando"; pintarBoton();
+  reloj = setInterval(() => {
+    const s = Math.floor((Date.now() - inicio) / 1000);
+    $("tiempo").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    if (s >= MAX_SEG) terminar();
+  }, 250);
+}
+
+function pararMic(){
+  clearInterval(reloj);
+  try { nodo.disconnect(); fuente.disconnect(); } catch {}
+  stream?.getTracks().forEach((t) => t.stop());
+  try { wakeLock?.release(); } catch {}
+}
+
+async function terminar(){
+  const dur = (Date.now() - inicio) / 1000;
+  pararMic();
+  const rate = ctx.sampleRate; ctx.close();
+  if (dur < 2) { estado = "listo"; pintarBoton(); alert("Muy corto. Pulsa, habla y vuelve a pulsar al acabar."); return; }
+  navigator.vibrate?.([60, 60, 60]);
+  const blob = wav(trozos, rate, 16000);
+  borrador = { client_id: crypto.randomUUID(), blob, fotos: [], grabado_en: new Date(inicio).toISOString(), duracion: Math.round(dur), maquina_qr: maquinaQR || "" };
+  await colaAdd({ ...borrador, esperando_fotos: true }); // por si cierran la app aquí, no se pierde
+  estado = "fotos"; pintarBoton(); cuentaAtras();
+}
+
+// ---------- fotos del material (después de hablar) ----------
+const ESPERA_FOTOS = 25;
+let borrador = null, restante = 0, timerFotos;
+function cuentaAtras(){
+  restante = ESPERA_FOTOS; clearInterval(timerFotos);
+  const pinta = () => $("enviarYa").textContent = `ENVIAR YA (${restante})`;
+  pinta();
+  // mientras están en la cámara (app oculta) la cuenta atrás se pausa
+  timerFotos = setInterval(() => { if (document.hidden) return; restante--; pinta(); if (restante <= 0) enviarBorrador(); }, 1000);
+}
+async function enviarBorrador(){
+  clearInterval(timerFotos);
+  if (!borrador) return;
+  await colaAdd(borrador); borrador = null;
+  maquinaQR = null; $("maq").style.display = "none";
+  estado = "enviando"; pintarBoton();
+  await enviarCola();
+  estado = "ok"; pintarBoton();
+  setTimeout(() => { if (estado === "ok") { estado = "listo"; pintarBoton(); } }, 3000);
+}
+async function añadirFoto(file){
+  if (!file || !borrador) return;
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = Object.assign(document.createElement("canvas"), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.82));
+  borrador.fotos.push(blob);
+  await colaAdd({ ...borrador, esperando_fotos: true });
+  const t = document.createElement("img"); t.src = URL.createObjectURL(blob); $("miniaturas").appendChild(t);
+  $("btnTxt").textContent = `📷 OTRA FOTO (${borrador.fotos.length})`;
+  navigator.vibrate?.(60);
+  cuentaAtras();
+}
+
+function descartar(){ pararMic(); ctx?.close(); estado = "listo"; pintarBoton(); navigator.vibrate?.(200); }
+
+function wav(chunks, inRate, outRate){
+  const len = chunks.reduce((a, c) => a + c.length, 0);
+  const all = new Float32Array(len); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  const ratio = inRate / outRate, n = Math.floor(len / ratio), pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * ratio), b = Math.min(len, Math.floor((i + 1) * ratio));
+    let s = 0; for (let j = a; j < b; j++) s += all[j]; s /= Math.max(1, b - a);
+    pcm[i] = Math.max(-1, Math.min(1, s)) * 0x7fff;
+  }
+  const buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
+  const w = (p, s) => [...s].forEach((ch, i) => v.setUint8(p + i, ch.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, outRate, true); v.setUint32(28, outRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  new Int16Array(buf, 44).set(pcm);
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+function pintarBoton(){
+  const b = $("btn"); b.className = estado === "listo" ? "" : estado;
+  const t = { listo: "PULSA Y HABLA", grabando: "PULSA AL ACABAR", fotos: "📷 FOTO AL MATERIAL", enviando: "ENVIANDO…", ok: "✓ PARTE ENVIADO" }[estado];
+  $("btnTxt").textContent = t;
+  $("tiempo").style.display = estado === "grabando" ? "block" : "none";
+  if (estado === "grabando") $("tiempo").textContent = "0:00";
+  b.querySelector("svg").style.display = ["grabando", "ok", "fotos"].includes(estado) ? "none" : "block";
+  $("descartar").style.display = estado === "grabando" ? "block" : "none";
+  $("enviarYa").style.display = estado === "fotos" ? "block" : "none";
+  $("miniaturas").style.display = estado === "fotos" ? "flex" : "none";
+  if (estado !== "fotos") $("miniaturas").innerHTML = "";
+  $("ayuda").innerHTML = estado === "fotos"
+    ? "<b>¿Usaste material?</b> Haz foto a la caja o a la etiqueta donde se vea la referencia.<br>Si no, no toques nada: <b>se envía solo</b>."
+    : AYUDA;
+  $("ayuda").style.visibility = ["listo", "grabando", "fotos"].includes(estado) ? "visible" : "hidden";
+  pintarEstado();
+}
+
+const AYUDA = $("ayuda").innerHTML;
+$("btn").onclick = () => {
+  if (estado === "listo") empezar();
+  else if (estado === "grabando") terminar();
+  else if (estado === "fotos") { restante = ESPERA_FOTOS; $("camara").click(); }
+};
+$("camara").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) añadirFoto(f); };
+$("enviarYa").onclick = enviarBorrador;
+$("descartar").onclick = descartar;
+pintarBoton();
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
